@@ -1,0 +1,6 @@
+{
+  "source": "scraped_site/scrape_manifest.json",
+  "weather_com_radar_interactive": "https://weather.com/weather/radar/interactive/l/04e5cb4c0a667a852f1bd82c9379ab1ac5a2e87fa11246e6b9a3a51cebfc8b58",
+  "weather_com_menomonie": "https://weather.com/weather/radar/interactive/l/Menomonie+Wisconsin+54751?canonicalCityId=e02a791d2989a07958e52e826c89053c",
+  "note": "Weather.com sends X-Frame-Options: SAMEORIGIN — open in new tab for full interactive radar from the scrape."
+}

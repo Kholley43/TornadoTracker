@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Storm Command — Menomonie Ops</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script>
+    window.APP_CONFIG = {
+      home: { name: {{ home_name|tojson }}, lat: {{ home_lat }}, lon: {{ home_lon }} },
+    };
+  </script>
+</head>
+<body>
+  <div class="app" id="appRoot">
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div class="brand-text">
+          <h1>Storm Command</h1>
+          <p class="subtitle">Menomonie, WI · 100 NM ops radius · NWS + SPC + live radar</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span class="clock" id="soundStatus" title="Browser autoplay policy">Sound: …</span>
+        <span class="clock" id="lastUpdated">Syncing…</span>
+        <button id="refreshBtn" type="button" class="btn btn-primary">Refresh</button>
+      </div>
+    </header>
+
+    <section class="hud-strip" aria-label="Key metrics">
+      <article class="hud-tile">
+        <span class="hud-label">In radius</span>
+        <span class="hud-value" id="alertCount">0</span>
+        <span class="hud-hint">alerts</span>
+      </article>
+      <article class="hud-tile">
+        <span class="hud-label">Reports</span>
+        <span class="hud-value" id="reportCount">0</span>
+        <span class="hud-hint">SPC today</span>
+      </article>
+      <article class="hud-tile hud-tile--alert">
+        <span class="hud-label">Severe / critical</span>
+        <span class="hud-value danger" id="severeCount">0</span>
+        <span class="hud-hint">warnings</span>
+      </article>
+      <article class="hud-tile hud-tile--threat">
+        <span class="hud-label">Nearest confirmed</span>
+        <span class="hud-value warning mono" id="nearestThreat">—</span>
+        <span class="hud-hint">ground truth + ETA</span>
+      </article>
+      <article class="hud-tile hud-tile--outlook" id="outlookTile">
+        <span class="hud-label">SPC Day 1 @ home</span>
+        <span class="hud-value mono" id="outlookLabel">—</span>
+        <span class="hud-hint" id="outlookHint">Categorical outlook</span>
+      </article>
+      <article class="hud-tile">
+        <span class="hud-label">TOR watches</span>
+        <span class="hud-value" id="watchCount">0</span>
+        <span class="hud-hint">in 100 mi</span>
+      </article>
+      <article class="hud-tile hud-tile--alert">
+        <span class="hud-label">PDS / TOR-E</span>
+        <span class="hud-value danger" id="pdsCount">0</span>
+        <span class="hud-hint">in radius</span>
+      </article>
+      <article class="hud-tile">
+        <span class="hud-label">Next auto-refresh</span>
+        <span class="hud-value mono" id="nextRefresh">—</span>
+        <span class="hud-hint">countdown</span>
+      </article>
+    </section>
+
+    <section class="ops-bar card" aria-label="Operations">
+      <div class="ops-bar__row">
+        <div id="dataHealth" class="ops-chips mono" title="Last fetch round-trip (server)"></div>
+        <div class="ops-bar__controls">
+          <label class="toggle-inline">
+            <input id="muteSiren" type="checkbox" />
+            <span>Mute siren</span>
+          </label>
+          <label class="toggle-inline">
+            <input id="chaseMode" type="checkbox" />
+            <span>Chase mode</span>
+          </label>
+          <label class="toggle-inline" title="Announces each new Tornado Warning ID once (requires browser TTS)">
+            <input id="voiceNewWarnings" type="checkbox" />
+            <span>Voice · new TOR</span>
+          </label>
+          <button id="mapFocusBtn" type="button" class="btn btn-small">Map focus</button>
+          <button id="eventLogToggle" type="button" class="btn btn-small">Ops log</button>
+        </div>
+      </div>
+      <p class="ops-kbd mono">R refresh · G live GPS · M mute siren · F map focus · L ops log · Esc acknowledge alert</p>
+    </section>
+
+    <section class="cockpit card" aria-label="Cockpit gadgets">
+      <div class="cockpit__grid">
+        <div class="gadget gadget--clock">
+          <span class="gadget-label">Local</span>
+          <span id="clockLocal" class="gadget-value mono">--:--:--</span>
+        </div>
+        <div class="gadget gadget--clock">
+          <span class="gadget-label">UTC</span>
+          <span id="clockUtc" class="gadget-value mono">--:--:--</span>
+        </div>
+        <div class="gadget gadget--net">
+          <span class="gadget-label">Link</span>
+          <span id="netLamp" class="net-lamp" title="Browser connectivity">●</span>
+          <span id="batteryPill" class="gadget-hint mono">—</span>
+        </div>
+        <div class="gadget gadget--compass">
+          <span class="gadget-label">Bearing · nearest TOR</span>
+          <div class="compass-wrap">
+            <svg class="compass-svg" viewBox="0 0 100 100" aria-hidden="true">
+              <circle cx="50" cy="50" r="42" fill="rgba(0,0,0,0.35)" stroke="rgba(0,212,255,0.35)" stroke-width="1.5" />
+              <text x="50" y="15" text-anchor="middle" fill="#7a8fa3" font-size="11" font-family="JetBrains Mono, monospace">N</text>
+              <text x="86" y="54" text-anchor="middle" fill="#5a6a7a" font-size="9" font-family="JetBrains Mono, monospace">E</text>
+              <text x="50" y="92" text-anchor="middle" fill="#5a6a7a" font-size="9" font-family="JetBrains Mono, monospace">S</text>
+              <text x="14" y="54" text-anchor="middle" fill="#5a6a7a" font-size="9" font-family="JetBrains Mono, monospace">W</text>
+              <g id="compassNeedle" transform="rotate(0 50 50)">
+                <polygon points="50,22 45,58 50,52 55,58" fill="#ff5c7a" stroke="#ffcdd2" stroke-width="0.5" />
+                <circle cx="50" cy="50" r="4" fill="#111820" stroke="rgba(0,212,255,0.5)" stroke-width="1" />
+              </g>
+            </svg>
+          </div>
+          <span id="compassHint" class="gadget-hint mono">—</span>
+        </div>
+        <div class="gadget gadget--leds">
+          <span class="gadget-label">SPC cat ladder</span>
+          <div class="risk-leds" id="riskLeds" title="Day 1 categorical depth (DN)">
+            <span class="risk-led" data-th="2"></span>
+            <span class="risk-led" data-th="3"></span>
+            <span class="risk-led" data-th="4"></span>
+            <span class="risk-led" data-th="5"></span>
+            <span class="risk-led" data-th="6"></span>
+            <span class="risk-led" data-th="7"></span>
+          </div>
+          <span id="riskLedCaption" class="gadget-hint mono">—</span>
+        </div>
+        <div class="gadget gadget--fix">
+          <span class="gadget-label">Tracking fix</span>
+          <span id="fixCoords" class="gadget-value mono">—</span>
+          <span id="fixLabel" class="gadget-hint">home / GPS</span>
+        </div>
+        <div class="gadget gadget--fx">
+          <span class="gadget-label">FX</span>
+          <label class="toggle-inline"><input type="checkbox" id="fxScanline" /> CRT scan</label>
+          <label class="toggle-inline"><input type="checkbox" id="fxNeon" /> Neon HUD</label>
+          <button type="button" id="gadgetRecenterBtn" class="btn btn-small">⌖ Ops view</button>
+        </div>
+      </div>
+      <div class="ticker" role="status">
+        <div class="ticker__mask">
+          <div id="tickerTrack" class="ticker__track mono">
+            <span class="ticker__chunk" id="tickerA">Awaiting headline stream…</span>
+            <span class="ticker__chunk" id="tickerB" aria-hidden="true">Awaiting headline stream…</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="toolbar card">
+      <div class="toolbar-group">
+        <label class="field">
+          <span>Alert type</span>
+          <select id="alertTypeFilter">
+            <option value="ALL">All</option>
+            <option value="Tornado Warning">Tornado Warning</option>
+            <option value="Tornado Watch">Tornado Watch</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Sort</span>
+          <select id="sortFilter">
+            <option value="distance">Nearest</option>
+            <option value="severity">Severity</option>
+          </select>
+        </label>
+      </div>
+      <div class="toolbar-group">
+        <label class="field field-inline">
+          <input id="autoRefresh" type="checkbox" checked />
+          <span>Auto</span>
+          <select id="refreshSeconds">
+            <option value="15">15s</option>
+            <option value="30">30s</option>
+            <option value="60" selected>60s</option>
+          </select>
+        </label>
+        <button id="liveLocationBtn" type="button" class="btn btn-ghost">Live GPS</button>
+        <span class="loc-status mono" id="locationStatus">Home base</span>
+      </div>
+    </section>
+
+    <main id="mainGrid" class="main-grid">
+      <section class="map-panel card">
+        <div class="panel-head">
+          <h2>Tactical map</h2>
+          <span class="panel-meta mono" id="radarFrameLabel">Radar —</span>
+        </div>
+        <div class="radar-bar">
+          <label class="field field-compact">
+            <span>Basemap</span>
+            <select id="basemapSelect" title="Tactical dark vs satellite imagery">
+              <option value="tactical" selected>Tactical dark</option>
+              <option value="satellite">Satellite + labels</option>
+            </select>
+          </label>
+          <label class="field field-compact">
+            <span>Radar</span>
+            <select id="radarSiteSelect" title="IEM N0Q tiles">
+              <option value="CONUS">CONUS mosaic</option>
+              <option value="KARX" selected>KARX La Crosse</option>
+              <option value="KMPX">KMPX Twin Cities</option>
+              <option value="KDLH">KDLH Duluth</option>
+              <option value="KGRB">KGRB Green Bay</option>
+            </select>
+          </label>
+          <label class="toggle">
+            <input id="radarEnabled" type="checkbox" checked />
+            <span>Radar blend</span>
+          </label>
+          <label class="field field-compact">
+            <span>Opacity</span>
+            <input id="radarOpacity" type="range" min="10" max="100" value="80" />
+          </label>
+          <a
+            id="scrapeWeatherComLink"
+            class="btn btn-small scrape-link"
+            href="https://weather.com/weather/radar/interactive/l/Menomonie+Wisconsin+54751?canonicalCityId=e02a791d2989a07958e52e826c89053c"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Weather.com radar (same URL as scrape)</a>
+        </div>
+        <div id="map" class="map-frame"></div>
+        <p class="map-foot mono">
+          Basemap: CARTO tactical or Esri imagery · NWS/TornadoPath polygons when geometry available · Radar: IEM N0Q · Weather.com: link above.
+        </p>
+      </section>
+
+      <section class="side-stack">
+        <div class="card feed-panel">
+          <div class="panel-head">
+            <h2>Alert scanner</h2>
+            <span class="badge">NWS / fused</span>
+          </div>
+          <div id="alertsList" class="feed"></div>
+        </div>
+        <div class="card feed-panel">
+          <div class="panel-head">
+            <h2>Spotter log</h2>
+            <span class="badge badge-muted">SPC</span>
+          </div>
+          <div id="reportsList" class="feed"></div>
+        </div>
+        <div id="eventLogPanel" class="card feed-panel event-log-panel" hidden>
+          <div class="panel-head">
+            <h2>Ops log</h2>
+            <span class="badge badge-muted">local</span>
+          </div>
+          <div id="eventLogBody" class="event-log-body mono" aria-live="polite"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="criticalTornadoOverlay" class="critical-overlay" hidden aria-live="assertive" role="alertdialog" aria-modal="true" aria-labelledby="criticalTitle">
+    <div class="critical-overlay__pulse" aria-hidden="true"></div>
+    <div class="critical-overlay__inner">
+      <p class="critical-overlay__eyebrow">LIVE GPS · TORNADO WARNING IN PROXIMITY</p>
+      <h2 id="criticalTitle" class="critical-overlay__title">TORNADO WITHIN 15 MILES</h2>
+      <p id="criticalDetail" class="critical-overlay__detail"></p>
+      <p class="critical-overlay__hint">Seek shelter immediately — lowest floor, interior room, away from windows. If you do not hear an alarm, click anywhere on the page once (browser audio rules).</p>
+      <div class="critical-overlay__actions">
+        <button type="button" id="criticalAckBtn" class="critical-overlay__btn critical-overlay__btn--secondary">Acknowledge (15 min silence)</button>
+      </div>
+    </div>
+  </div>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
